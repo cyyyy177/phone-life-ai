@@ -29,17 +29,26 @@ export default{async fetch(req,env){
   const style=env.AI_API_STYLE||'chat';
   const tool={type:'function',name:scriptMode?'propose_story_package':'propose_phone_changes',description:'Propose validated changes',parameters:scriptMode?authoring.schema:contract.schema,strict:true};
   const language=data.kakaoLanguage||data.context?.kakaoPreferences?.mode;
-  const languageRules=language?`KakaoTalk ${language==='zh'?'仅中文':'中韩双语：text韩文 translation中文'}。新联系人中文姓名。`:'';
+  const languageRules=language?`所有新建联系人姓名必须用中文汉字或中文译名，原名放简介，handle 可保留原文。KakaoTalk 角色消息采用 ${language==='zh'?'仅中文：text 使用中文，不包含韩文，translation 留空':'中韩双语：每条 send_message 的 text 必须用自然韩文，translation 必须逐条填写对应的纯中文译文（必须含汉字、绝对不能含任何韩文字母，也不能把韩文原文抄进 translation）；简短表情和 OK 可原样保留'}。玩家原话保持原样。剧本 choice.options 的第3项是角色回应，韩文回应需要第4项纯中文译文。其他平台按脚本设定语言。提交前逐条自查：凡 KakaoTalk 角色消息 text 含韩文，translation 必须是纯中文。`:'';
   const system=scriptMode?[writing.compiler,writing.natural,writing.presets[data.preset]?.text||'',languageRules].join('\n'):[SYSTEM,writing.natural,languageRules].join('\n');
   const payload=scriptMode?{sourceScript:data.sourceScript,playerBrief:data.playerBrief,writingPrompt:data.writingPrompt}:{mode:data.mode,instruction:data.instruction,context:data.context,recentTurns:(data.recentTurns||[]).slice(-6)};
   const base=(env.OPENAI_BASE_URL||'https://api.openai.com/v1').replace(/\/$/,'');
   const body=style==='responses'?{model,instructions:system,input:JSON.stringify(payload),tools:[tool],tool_choice:{type:'function',name:tool.name},max_output_tokens:6000,store:false}:{model,messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(payload)}],tools:[{type:'function',function:{name:tool.name,description:tool.description,parameters:tool.parameters,strict:true}}],tool_choice:{type:'function',function:{name:tool.name}},max_completion_tokens:6000};
-  const r=await fetch(base+(style==='responses'?'/responses':'/chat/completions'),{method:'POST',headers:{Authorization:'Bearer '+env.OPENAI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if(!r.ok)throw fail(502,'模型服务返回 '+r.status);
-  const result=await r.json();
-  const call=style==='responses'?result.output?.find(x=>x.type==='function_call')?.arguments:result.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
-  if(!call)throw fail(502,'模型未返回完整提案');
-  const plan=(scriptMode?authoring.validate:contract.validatePlan)(JSON.parse(call));
-  return send(200,{[scriptMode?'package':'plan']:plan,model,usage:result.usage||null});
+  let lastError='',usage=null;
+  for(let attempt=0;attempt<3;attempt++){
+   const retryNote=attempt?`\n上一次提案被系统拒绝，原因：${lastError}。请重新生成完整提案并逐条修正：KakaoTalk 角色消息 text 用韩文时，translation 必须填对应的纯中文译文（含汉字、不含任何韩文字母）；不要把韩文抄进 translation，不要留空。`:'';
+   const attemptBody=style==='responses'?{...body,instructions:system+retryNote}:{...body,messages:[{role:'system',content:system+retryNote},body.messages[1]]};
+   const r=await fetch(base+(style==='responses'?'/responses':'/chat/completions'),{method:'POST',headers:{Authorization:'Bearer '+env.OPENAI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify(attemptBody)});
+   if(!r.ok)throw fail(502,'模型服务返回 '+r.status);
+   const result=await r.json();usage=result.usage||null;
+   const call=style==='responses'?result.output?.find(x=>x.type==='function_call')?.arguments:result.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
+   if(!call){lastError='模型未返回完整提案';continue;}
+   try{
+    const plan=(scriptMode?authoring.validate:contract.validatePlan)(JSON.parse(call));
+    if(language)(scriptMode?kakaoLanguage.story:kakaoLanguage.plan)(plan,language);
+    return send(200,{[scriptMode?'package':'plan']:plan,model,usage});
+   }catch(e){lastError=e.message;}
+  }
+  throw fail(502,lastError+'；已自动重试3次仍不合格，本次未修改手机，请再执行一次');
  }catch(e){return send(e.status||500,{error:e.message||'请求未完成'});}
 }};

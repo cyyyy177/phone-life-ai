@@ -4,6 +4,7 @@ compatibility_date = "2026-01-01"
 workers_dev = true
 [vars]
 AI_API_STYLE = "chat"
+OPENAI_BASE_URL = "https://shufulei.net/v1"
+OPENAI_MODEL = "[栗子-英伟达-0.008]deepseek-v4-flash"
 PHONE_ALLOWED_ORIGINS = "https://phone-life-9lv.pages.dev,https://clinquant-semolina-a217ce.netlify.app"
 # Secrets (Cloudflare后台加，不要写这里): PHONE_AI_TOKEN, OPENAI_API_KEY
-# Vars需填: OPENAI_BASE_URL, OPENAI_MODEL
