@@ -45,7 +45,8 @@ export default{async fetch(req,env){
    if(!call){const content=result.choices?.[0]?.message?.content||'';const m=String(content).match(/\{[\s\S]*\}/);if(m)call=m[0];}
    if(!call){lastError='模型未返回完整提案，必须调用函数返回结构化提案，不要用普通文本回复';continue;}
    try{
-    const plan=(scriptMode?authoring.validate:contract.validatePlan)(JSON.parse(call));
+    let parsed=JSON.parse(call);if(parsed&&!parsed.actions&&parsed.plan)parsed=parsed.plan;if(parsed&&!parsed.nodes&&parsed.package)parsed=parsed.package;
+    const plan=(scriptMode?authoring.validate:contract.validatePlan)(parsed);
     if(language)(scriptMode?kakaoLanguage.story:kakaoLanguage.plan)(plan,language);
     return send(200,{[scriptMode?'package':'plan']:plan,model,usage});
    }catch(e){lastError=e.message;}
