@@ -111,7 +111,7 @@ export default{async fetch(req,env){
   const languageRules=`所有新建联系人姓名必须用中文汉字或中文译名，原名放简介，handle 可保留原文。KakaoTalk 角色消息采用 ${language==='zh'?'仅中文：text 使用中文，不包含韩文，translation 留空':'中韩双语：每条 send_message 的 text 必须用自然韩文，translation 必须逐条填写对应的纯中文译文（必须含汉字、绝对不能含任何韩文字母，也不能把韩文原文抄进 translation）；简短表情和 OK 可原样保留'}。玩家原话保持原样。剧本 choice.options 的第3项是角色回应，韩文回应需要第4项纯中文译文。其他平台按脚本设定语言。提交前逐条自查：凡 KakaoTalk 角色消息 text 含韩文，translation 必须是纯中文。`;
   const selected=data.context?.selectedConversation;
   const targetRules=!scriptMode&&selected?`\n当前会话固定值，必须原样复制到每条 send_message：target="${selected.target}"，platform="${selected.platform}"，accountIndex=${selected.accountIndex||0}，speaker 只能从 ${JSON.stringify(selected.members)} 中选。`:'';
-  const system=scriptMode?[writing.compiler,writing.natural,writing.presets[data.preset]?.text||'',languageRules,'只返回一个 JSON 对象，不要代码块。结构：{"version":1,"title":"标题","analysis":"","assumptions":[],"cast":[{"ref":"jihoon","name":"韩志薰","handle":"hatpy.jihoon","slot":"groupMembers","profession":"","bio":"","persona":""}],"groups":[],"nodes":[{"id":"node-1","title":"开场","platform":"KakaoTalk","accountIndex":0,"target":"jihoon","dependsOn":[],"when":[],"lines":[{"speaker":"jihoon","text":"韩文","translation":"中文"}],"choice":{"prompt":"","options":[]},"effects":[]}]}。cast.name 必须中文姓名，nodes 至少1个，lines 至少1条。'].join('\n'):[SYSTEM,writing.natural,languageRules,targetRules].join('\n');
+  const system=scriptMode?[writing.compiler,writing.natural,writing.presets[data.preset]?.text||'',languageRules,'只返回一个 JSON 对象，不要代码块。结构：{"version":1,"title":"标题","analysis":"","assumptions":[],"cast":[{"ref":"jihoon","name":"韩志薰","handle":"hatpy.jihoon","slot":"groupMembers","profession":"","bio":"","persona":""}],"groups":[],"nodes":[{"id":"node-1","title":"开场","platform":"KakaoTalk","accountIndex":0,"target":"jihoon","dependsOn":[],"when":[],"lines":[{"speaker":"jihoon","text":"韩文","translation":"中文"}],"choice":{"prompt":"","options":[]},"effects":[]}]}。cast.name 必须中文姓名，nodes 至少1个、不超过3个，lines 至少1条，analysis 不超过200字，保持精简快速。'].join('\n'):[SYSTEM,writing.natural,languageRules,targetRules].join('\n');
   const payload=scriptMode?{sourceScript:data.sourceScript,playerBrief:data.playerBrief,writingPrompt:data.writingPrompt}:{mode:data.mode,instruction:data.instruction,context:data.context,recentTurns:(data.recentTurns||[]).slice(-6)};
   const base=(env.OPENAI_BASE_URL||'https://api.openai.com/v1').replace(/\/$/,'');
   let lastError='',usage=null;
@@ -124,7 +124,7 @@ export default{async fetch(req,env){
    }else if(attempt===2){
     body={model,messages:[{role:'system',content:sys},{role:'user',content:JSON.stringify(payload)}],tools:[{type:'function',function:{name:tool.name,description:tool.description,parameters:tool.parameters}}],tool_choice:{type:'function',function:{name:tool.name}},max_completion_tokens:6000};
    }else{
-    body={model,messages:[{role:'system',content:sys},{role:'user',content:JSON.stringify(payload)}],response_format:{type:'json_object'},max_completion_tokens:6000};
+    body={model,messages:[{role:'system',content:sys},{role:'user',content:JSON.stringify(payload)}],response_format:{type:'json_object'},max_completion_tokens:scriptMode?2500:6000,...(scriptMode&&attempt===0?{reasoning_effort:'low'}:{})};
    }
    const r=await fetch(base+(style==='responses'?'/responses':'/chat/completions'),{method:'POST',headers:{Authorization:'Bearer '+env.OPENAI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});
    if(!r.ok){
