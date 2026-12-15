@@ -71,6 +71,19 @@ function normalizePlan(parsed,data){
  if(!actions.length)throw Error('模型未返回可用动作');
  return{reply:str(parsed.reply)||'已生成回复',actions:actions.slice(0,20)};
 }
+
+function normalizePackage(parsed,data){
+ if(typeof parsed==='string')parsed=extractJson(parsed);
+ if(!parsed||typeof parsed!=='object')throw Error('模型未返回剧本包');
+ if(parsed.package&&!parsed.nodes)parsed=parsed.package;
+ const cast=(Array.isArray(parsed.cast)?parsed.cast:[]).map(c=>{const a=normalizeAction({type:'upsert_character',...c},data,null);if(!a)return null;delete a.type;return a;}).filter(Boolean);
+ const nodes=(Array.isArray(parsed.nodes)?parsed.nodes:[]).map((n,i)=>{
+  const lines=(Array.isArray(n.lines)?n.lines:[]).map(l=>{const{text,translation}=splitBilingual(l.text??l.content,l.translation);return{speaker:str(l.speaker??l.character??cast[0]?.ref??'player'),text,translation};}).filter(l=>l.text);
+  return{id:str(n.id)||'node-'+(i+1),title:str(n.title)||'节点'+(i+1),platform:str(n.platform||'KakaoTalk'),accountIndex:Number.isInteger(n.accountIndex)?n.accountIndex:0,target:str(n.target??lines[0]?.speaker??cast[0]?.ref),dependsOn:Array.isArray(n.dependsOn)?n.dependsOn.map(str):[],when:Array.isArray(n.when)?n.when.map(w=>({nodeId:str(w.nodeId),value:str(w.value)})):[],lines,choice:{prompt:str(n.choice?.prompt),options:Array.isArray(n.choice?.options)?n.choice.options.map(o=>Array.isArray(o)?o.map(str).slice(0,4):[str(o)]).filter(o=>o.length>=3):[]},effects:Array.isArray(n.effects)?n.effects.map(e=>({at:e.at==='finish'?'finish':'start',action:normalizeAction(e.action,data,null)})).filter(e=>e.action&&['publish_post','upsert_event'].includes(e.action.type)):[]};
+ }).filter(n=>n.lines.length);
+ if(!cast.length&&nodes.length){const sp=nodes[0].lines.find(l=>l.speaker!=='player')?.speaker;if(sp)cast.push({ref:sp,name:sp,handle:sp,slot:'groupMembers',profession:'',bio:'',persona:''});}
+ return{version:1,title:str(parsed.title)||str(data.sourceScript).slice(0,30)||'未命名剧本',analysis:str(parsed.analysis),assumptions:Array.isArray(parsed.assumptions)?parsed.assumptions.map(str):[],cast,groups:Array.isArray(parsed.groups)?parsed.groups.map(g=>({ref:str(g.ref??g.id??g.name),name:str(g.name),members:Array.isArray(g.members)?g.members.map(str):[],description:str(g.description)})).filter(g=>g.name&&g.members.length>=2):[],nodes};
+}
 export default{async fetch(req,env){
  const origin=req.headers.get('Origin')||'';
  const allowed=(env.PHONE_ALLOWED_ORIGINS||'https://phone-life-9lv.pages.dev,https://clinquant-semolina-a217ce.netlify.app').split(',').map(x=>x.trim());
@@ -98,7 +111,7 @@ export default{async fetch(req,env){
   const languageRules=`所有新建联系人姓名必须用中文汉字或中文译名，原名放简介，handle 可保留原文。KakaoTalk 角色消息采用 ${language==='zh'?'仅中文：text 使用中文，不包含韩文，translation 留空':'中韩双语：每条 send_message 的 text 必须用自然韩文，translation 必须逐条填写对应的纯中文译文（必须含汉字、绝对不能含任何韩文字母，也不能把韩文原文抄进 translation）；简短表情和 OK 可原样保留'}。玩家原话保持原样。剧本 choice.options 的第3项是角色回应，韩文回应需要第4项纯中文译文。其他平台按脚本设定语言。提交前逐条自查：凡 KakaoTalk 角色消息 text 含韩文，translation 必须是纯中文。`;
   const selected=data.context?.selectedConversation;
   const targetRules=!scriptMode&&selected?`\n当前会话固定值，必须原样复制到每条 send_message：target="${selected.target}"，platform="${selected.platform}"，accountIndex=${selected.accountIndex||0}，speaker 只能从 ${JSON.stringify(selected.members)} 中选。`:'';
-  const system=scriptMode?[writing.compiler,writing.natural,writing.presets[data.preset]?.text||'',languageRules].join('\n'):[SYSTEM,writing.natural,languageRules,targetRules].join('\n');
+  const system=scriptMode?[writing.compiler,writing.natural,writing.presets[data.preset]?.text||'',languageRules,'只返回一个 JSON 对象，不要代码块。结构：{"version":1,"title":"标题","analysis":"","assumptions":[],"cast":[{"ref":"jihoon","name":"韩志薰","handle":"hatpy.jihoon","slot":"groupMembers","profession":"","bio":"","persona":""}],"groups":[],"nodes":[{"id":"node-1","title":"开场","platform":"KakaoTalk","accountIndex":0,"target":"jihoon","dependsOn":[],"when":[],"lines":[{"speaker":"jihoon","text":"韩文","translation":"中文"}],"choice":{"prompt":"","options":[]},"effects":[]}]}。cast.name 必须中文姓名，nodes 至少1个，lines 至少1条。'].join('\n'):[SYSTEM,writing.natural,languageRules,targetRules].join('\n');
   const payload=scriptMode?{sourceScript:data.sourceScript,playerBrief:data.playerBrief,writingPrompt:data.writingPrompt}:{mode:data.mode,instruction:data.instruction,context:data.context,recentTurns:(data.recentTurns||[]).slice(-6)};
   const base=(env.OPENAI_BASE_URL||'https://api.openai.com/v1').replace(/\/$/,'');
   let lastError='',usage=null;
@@ -108,7 +121,7 @@ export default{async fetch(req,env){
    let body;
    if(style==='responses'){
     body={model,instructions:sys,input:JSON.stringify(payload),tools:[tool],tool_choice:{type:'function',name:tool.name},max_output_tokens:6000,store:false};
-   }else if(scriptMode?attempt<2:attempt===1){
+   }else if(attempt===2){
     body={model,messages:[{role:'system',content:sys},{role:'user',content:JSON.stringify(payload)}],tools:[{type:'function',function:{name:tool.name,description:tool.description,parameters:tool.parameters}}],tool_choice:{type:'function',function:{name:tool.name}},max_completion_tokens:6000};
    }else{
     body={model,messages:[{role:'system',content:sys},{role:'user',content:JSON.stringify(payload)}],response_format:{type:'json_object'},max_completion_tokens:6000};
@@ -129,7 +142,7 @@ export default{async fetch(req,env){
     let parsed=typeof call==='string'?(extractJson(call)??call):call;
     if(scriptMode){
      if(parsed&&!parsed.nodes&&parsed.package)parsed=parsed.package;
-     const pkg=authoring.validate(parsed);
+     const pkg=authoring.validate(normalizePackage(parsed,data));
      kakaoLanguage.story(pkg,language);
      return send(200,{package:pkg,model,usage});
     }
