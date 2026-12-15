@@ -41,8 +41,9 @@ export default{async fetch(req,env){
    const r=await fetch(base+(style==='responses'?'/responses':'/chat/completions'),{method:'POST',headers:{Authorization:'Bearer '+env.OPENAI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify(attemptBody)});
    if(!r.ok)throw fail(502,'模型服务返回 '+r.status);
    const result=await r.json();usage=result.usage||null;
-   const call=style==='responses'?result.output?.find(x=>x.type==='function_call')?.arguments:result.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
-   if(!call){lastError='模型未返回完整提案';continue;}
+   let call=style==='responses'?result.output?.find(x=>x.type==='function_call')?.arguments:result.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
+   if(!call){const content=result.choices?.[0]?.message?.content||'';const m=String(content).match(/\{[\s\S]*\}/);if(m)call=m[0];}
+   if(!call){lastError='模型未返回完整提案，必须调用函数返回结构化提案，不要用普通文本回复';continue;}
    try{
     const plan=(scriptMode?authoring.validate:contract.validatePlan)(JSON.parse(call));
     if(language)(scriptMode?kakaoLanguage.story:kakaoLanguage.plan)(plan,language);
