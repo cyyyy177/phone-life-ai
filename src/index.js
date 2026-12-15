@@ -108,7 +108,7 @@ export default{async fetch(req,env){
    let body;
    if(style==='responses'){
     body={model,instructions:sys,input:JSON.stringify(payload),tools:[tool],tool_choice:{type:'function',name:tool.name},max_output_tokens:6000,store:false};
-   }else if(attempt===1&&!scriptMode){
+   }else if(scriptMode?attempt<2:attempt===1){
     body={model,messages:[{role:'system',content:sys},{role:'user',content:JSON.stringify(payload)}],tools:[{type:'function',function:{name:tool.name,description:tool.description,parameters:tool.parameters}}],tool_choice:{type:'function',function:{name:tool.name}},max_completion_tokens:6000};
    }else{
     body={model,messages:[{role:'system',content:sys},{role:'user',content:JSON.stringify(payload)}],response_format:{type:'json_object'},max_completion_tokens:6000};
